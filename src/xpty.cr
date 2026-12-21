@@ -1,5 +1,6 @@
 require "./xpty/pty"
 require "./xpty/unix_pty"
+require "./xpty/size_follower"
 
 # Platform-independent pseudo-terminals (PTYs).
 #

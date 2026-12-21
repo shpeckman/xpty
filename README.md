@@ -36,6 +36,23 @@ gets the PTY as controlling terminal when its stdin is the PTY.
 The child side stays open until the PTY is closed, so reads block after the
 child exits. Call `Pty#close_slave` after spawning to read to end of file.
 
+### Interactive sessions
+
+```crystal
+Xpty.open do |pty|
+  pty.follow_size(STDIN) # track the host terminal size via SIGWINCH
+  process = pty.spawn(ENV.fetch("SHELL", "sh"))
+  pty.close_slave
+  spawn { IO.copy(STDIN, pty) }
+  pty.each_output { |chunk| STDOUT.write(chunk) }
+  process.wait
+end
+```
+
+`Pty#each_output` yields output chunks until end of file or until another
+fiber closes the PTY. `Pty#follow_size` takes over the `Signal::WINCH` handler
+while any PTY follows a size; `Pty#unfollow_size` and `IO#close` release it.
+
 ## Differences from the Go package
 
 - Errors are raised, not returned.

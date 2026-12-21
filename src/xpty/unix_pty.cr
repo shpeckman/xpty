@@ -102,8 +102,9 @@ module Xpty
       @master.flush
     end
 
-    # Closes both sides of the PTY.
+    # Closes both sides of the PTY and stops `#follow_size`.
     def close : Nil
+      unfollow_size
       @master.close
     ensure
       @slave.close
@@ -129,11 +130,7 @@ module Xpty
     end
 
     def size : {Int32, Int32}
-      ws = LibXpty::Winsize.new
-      if LibXpty.ioctl(fd, Sys::TIOCGWINSZ, pointerof(ws)) == -1
-        raise IO::Error.from_errno("ioctl TIOCGWINSZ")
-      end
-      {ws.ws_col.to_i32, ws.ws_row.to_i32}
+      Sys.winsize(fd)
     end
 
     def close_slave : Nil

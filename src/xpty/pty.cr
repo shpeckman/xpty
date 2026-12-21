@@ -35,5 +35,54 @@ module Xpty
     abstract def spawn(command : String, args : Enumerable(String)? = nil, *,
                        env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
                        chdir : Path | String? = nil) : Process
+
+    # Reads the PTY until end of file and yields each chunk of output.
+    #
+    # The yielded slice is reused between chunks and only valid inside the
+    # block. Returns once the PTY reports end of file (see `#close_slave`) or
+    # is closed by another fiber.
+    #
+    # ```
+    # pty.each_output { |chunk| STDOUT.write(chunk) }
+    # ```
+    def each_output(buffer_size : Int32 = 4096, & : Bytes ->) : Nil
+      buffer = Bytes.new(buffer_size)
+      loop do
+        n = begin
+          read(buffer)
+        rescue ex : IO::Error
+          raise ex unless closed?
+          0
+        end
+        break if n == 0
+        yield buffer[0, n]
+      end
+    end
+
+    # Resizes the PTY to match the terminal behind *source*, now and whenever
+    # this process receives `Signal::WINCH`, until `#unfollow_size` or
+    # `IO#close`.
+    #
+    # While any PTY follows a size, xpty owns the `Signal::WINCH` handler and
+    # replaces any handler set with `Signal#trap`. Raises `IO::Error` if
+    # *source* is not a terminal, and `UnsupportedError` on Windows.
+    #
+    # ```
+    # pty.follow_size(STDIN)
+    # ```
+    def follow_size(source : IO::FileDescriptor = STDIN) : Nil
+      {% if flag?(:unix) %}
+        SizeFollower.add(self, source)
+      {% else %}
+        raise UnsupportedError.new("Xpty: SIGWINCH is not available on this platform")
+      {% end %}
+    end
+
+    # Stops `#follow_size`. Does nothing if the PTY does not follow a size.
+    def unfollow_size : Nil
+      {% if flag?(:unix) %}
+        SizeFollower.remove(self)
+      {% end %}
+    end
   end
 end
