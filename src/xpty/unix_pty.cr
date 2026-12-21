@@ -17,8 +17,8 @@ module Xpty
   # ```
   #
   # The slave stays open in this process until `#close`, so reads block rather
-  # than report end of file once a child exits. Close `#slave` after spawning
-  # the last child to read to end of file instead.
+  # than report end of file once a child exits. Call `#close_slave` after
+  # spawning the last child to read to end of file instead.
   class UnixPty < Pty
     # `ptsname` returns a static buffer.
     @@ptsname_lock = Mutex.new
@@ -136,25 +136,31 @@ module Xpty
       {ws.ws_col.to_i32, ws.ws_row.to_i32}
     end
 
+    def close_slave : Nil
+      @slave.close
+    end
+
     # Starts *command* with its standard streams connected to the PTY and
     # returns the running `Process`.
     #
-    # *input*, *output* and *error* default to `#slave`. When *input* is
-    # `#slave`, the child becomes a session leader with the PTY as its
-    # controlling terminal, so job control and signals such as Ctrl+C reach
-    # it. The other arguments behave as in `Process.new`.
+    # *input*, *output* and *error* default to `#slave` and otherwise accept
+    # anything `Process.new` does, such as `Process::Redirect::Pipe` or an
+    # `IO`. When *input* is `#slave`, the child becomes a session leader with
+    # the PTY as its controlling terminal, so job control and signals such as
+    # Ctrl+C reach it. The other arguments behave as in `Process.new`.
     #
-    # Raises `File::NotFoundError` or `File::AccessDeniedError` if *command*
-    # cannot be executed.
+    # Raises `IO::Error` if a stream is `#slave` after `#close_slave`, and
+    # `File::NotFoundError` or `File::AccessDeniedError` if *command* cannot
+    # be executed.
     def spawn(command : String, args : Enumerable(String)? = nil, *,
               env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
               chdir : Path | String? = nil,
-              input : IO::FileDescriptor = @slave, output : IO::FileDescriptor = @slave,
-              error : IO::FileDescriptor = @slave) : Process
-      prepared_args = Crystal::System::Process.prepare_args(command, args, shell)
-      ctty = input.same?(@slave) ? @slave.fd : nil
-      pid = Crystal::System::Process.xpty_spawn(prepared_args, env, clear_env, input, output, error, chdir.try &.to_s, ctty)
-      Process.new(Crystal::System::Process.new(pid))
+              input : Process::Stdio = @slave, output : Process::Stdio = @slave,
+              error : Process::Stdio = @slave) : Process
+      if @slave.closed? && {input, output, error}.any? { |io| io.is_a?(IO) && io.same?(@slave) }
+        raise IO::Error.new("Closed PTY slave")
+      end
+      Process.new(command, args, env, clear_env, shell, input, output, error, chdir, xpty_ctty: @slave)
     end
   end
 end

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.1.0] - 2026-12-21
+
+### Added
+
+- accept any stdio in spawn and add close_slave
+
 ## [0.0.0] - 2026-12-21
 
 ### Added
