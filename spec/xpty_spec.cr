@@ -3,6 +3,18 @@ require "../src/xpty"
 
 lib LibSpecXpty
   fun getsid(pid : LibC::PidT) : LibC::PidT
+  fun alarm(seconds : LibC::UInt) : LibC::UInt
+end
+
+# Kills the suite with SIGALRM when an example hangs, so CI fails instead of
+# running into its job timeout. XPTY_SPEC_TRACE=1 names each example on
+# STDERR first, because STDOUT is buffered when piped.
+Spec.around_each do |example|
+  STDERR.puts "> #{example.example.description}" if ENV["XPTY_SPEC_TRACE"]?
+  LibSpecXpty.alarm(30)
+  example.run
+ensure
+  LibSpecXpty.alarm(0)
 end
 
 # Returns the session ID of *process*, which must still be running.
