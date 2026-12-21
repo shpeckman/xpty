@@ -133,7 +133,7 @@ describe Xpty::UnixPty do
   it "reads to end of file once the slave is closed and the child exits" do
     pty = Xpty::UnixPty.new
     process = pty.spawn("echo", ["done"])
-    pty.slave.close
+    pty.close_slave
     process.wait
     read_until(pty, "\0never").should contain("done")
   ensure
@@ -145,6 +145,52 @@ describe Xpty::UnixPty do
     expect_raises(File::NotFoundError) do
       pty.spawn("xpty-no-such-command")
     end
+  ensure
+    pty.try &.close
+  end
+
+  it "pipes output to the caller with Process::Redirect::Pipe" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("sh", ["-c", "echo out; echo err >&2"], output: Process::Redirect::Pipe)
+    process.output.gets_to_end.should eq("out\n")
+    read_until(pty, "err").should contain("err")
+    process.wait.success?.should be_true
+  ensure
+    pty.try &.close
+  end
+
+  it "copies output into an arbitrary IO" do
+    pty = Xpty::UnixPty.new
+    buf = IO::Memory.new
+    pty.spawn("echo", ["into-memory"], output: buf).wait
+    buf.to_s.should eq("into-memory\n")
+  ensure
+    pty.try &.close
+  end
+
+  it "feeds input from an arbitrary IO without a controlling terminal" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("sh", ["-c", "read line && echo \"GOT:$line\""], input: IO::Memory.new("fed\n"))
+    read_until(pty, "GOT:fed").should contain("GOT:fed")
+    process.wait.success?.should be_true
+  ensure
+    pty.try &.close
+  end
+
+  it "refuses to spawn on a closed slave" do
+    pty = Xpty::UnixPty.new
+    pty.close_slave
+    expect_raises(IO::Error, "Closed PTY slave") { pty.spawn("true") }
+    expect_raises(IO::Error, "Closed PTY slave") { pty.spawn("true", input: Process::Redirect::Close, output: pty.slave) }
+  ensure
+    pty.try &.close
+  end
+
+  it "spawns without the slave after it is closed" do
+    pty = Xpty::UnixPty.new
+    pty.close_slave
+    status = pty.spawn("true", input: Process::Redirect::Close, output: Process::Redirect::Close, error: Process::Redirect::Close).wait
+    status.success?.should be_true
   ensure
     pty.try &.close
   end

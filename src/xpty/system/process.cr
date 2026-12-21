@@ -72,3 +72,33 @@ struct Crystal::System::Process
     Errno.new(buf.unsafe_as(Int32))
   end
 end
+
+class Process
+  # :nodoc:
+  #
+  # Mirrors the public `Process.new` (stdio redirection, pipes, copy fibers)
+  # but spawns through `Crystal::System::Process.xpty_spawn`. The child gets
+  # *xpty_ctty* as its controlling terminal when its stdin is *xpty_ctty*.
+  def initialize(command : String, args : Enumerable(String)?, env : Env, clear_env : Bool, shell : Bool,
+                 input : Stdio, output : Stdio, error : Stdio, chdir : Path | String?, *,
+                 xpty_ctty : IO::FileDescriptor)
+    begin
+      fork_input = stdio_to_fd(input, for: STDIN)
+      fork_output = stdio_to_fd(output, for: STDOUT)
+      fork_error = stdio_to_fd(error, for: STDERR)
+
+      ctty = fork_input.same?(xpty_ctty) ? xpty_ctty.fd : nil
+      prepared_args = Crystal::System::Process.prepare_args(command, args, shell)
+      pid = Crystal::System::Process.xpty_spawn(prepared_args, env, clear_env, fork_input, fork_output, fork_error, chdir.try &.to_s, ctty)
+      process_info = Crystal::System::Process.new(pid)
+    rescue exc
+      close
+      raise exc
+    ensure
+      fork_input.close if fork_input && !fork_input.in?(input, STDIN)
+      fork_output.close if fork_output && !fork_output.in?(output, STDOUT)
+      fork_error.close if fork_error && !fork_error.in?(error, STDERR)
+    end
+    @process_info = process_info
+  end
+end

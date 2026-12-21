@@ -29,8 +29,12 @@ end
 child a session leader with the PTY as its controlling terminal, so job control
 and Ctrl+C work. It returns a regular `Process`; use `Process#wait`.
 
-The slave side stays open until the PTY is closed, so reads block after the
-child exits. Close `UnixPty#slave` after spawning to read to end of file.
+`input:`, `output:` and `error:` default to the PTY and accept anything
+`Process.new` does (`Process::Redirect::Pipe`, any `IO`, …). The child only
+gets the PTY as controlling terminal when its stdin is the PTY.
+
+The child side stays open until the PTY is closed, so reads block after the
+child exits. Call `Pty#close_slave` after spawning to read to end of file.
 
 ## Differences from the Go package
 
