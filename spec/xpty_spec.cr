@@ -157,8 +157,8 @@ describe Xpty::UnixPty do
     pty = Xpty::UnixPty.new
     process = pty.spawn("echo", ["done"])
     pty.close_slave
-    process.wait
     read_until(pty, "\0never").should contain("done")
+    process.wait
   ensure
     pty.try &.close
   end
@@ -228,11 +228,12 @@ describe Xpty::UnixPty do
 
   it "signals the foreground job, not just the shell" do
     pty = Xpty::UnixPty.new
-    # Signalling only the outer shell would leave sleep running for 30
-    # seconds. The inner shell prints READY from the job itself, so the
-    # signal cannot arrive before the job starts.
-    process = pty.spawn("sh", ["-c", %(trap 'echo TRAPPED' INT; sh -c 'echo READY; exec sleep 30'; echo AFTER)])
-    read_until(pty, "READY")
+    # Signalling only the shell would leave cat running. Shells defer
+    # signals that arrive between commands, so wait until cat itself echoes
+    # a line (after the terminal's own echo) before signalling.
+    process = pty.spawn("sh", ["-c", %(trap 'echo TRAPPED' INT; cat; echo AFTER)])
+    pty.puts "ping"
+    read_until(pty, "ping\r\nping")
     pty.signal_foreground(Signal::INT)
     read_until(pty, "AFTER").should contain("TRAPPED")
     process.wait.success?.should be_true
@@ -242,8 +243,7 @@ describe Xpty::UnixPty do
 
   it "interrupts the child like Ctrl+C" do
     pty = Xpty::UnixPty.new
-    process = pty.spawn("sh", ["-c", "echo READY; sleep 30; true"])
-    read_until(pty, "READY")
+    process = pty.spawn("cat")
     pty.signal_foreground(Signal::INT)
     process.wait.exit_reason.interrupted?.should be_true
   ensure

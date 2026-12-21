@@ -10,6 +10,9 @@ jobs:
     name: spec (${{ matrix.os }}, Crystal ${{ matrix.crystal }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    env:
+      # Names each example on STDERR, so a hang shows which one.
+      XPTY_SPEC_TRACE: "1"
     # Nightly warns early when Crystal changes the process internals `spawn`
     # builds on, without failing the build.
     continue-on-error: ${{ matrix.crystal == 'nightly' }}
