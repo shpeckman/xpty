@@ -11,8 +11,8 @@ module Xpty
   # ```
   # pty = Xpty::UnixPty.new(80, 24)
   # process = pty.spawn("sh", ["-c", "echo hello"])
-  # process.wait
   # pty.gets # => "hello"
+  # process.wait
   # pty.close
   # ```
   #
@@ -160,6 +160,10 @@ module Xpty
     # `IO`. When *input* is `#slave`, the child becomes a session leader with
     # the PTY as its controlling terminal, so job control and signals such as
     # Ctrl+C reach it. The other arguments behave as in `Process.new`.
+    #
+    # On macOS, such a child cannot finish exiting until its output has been
+    # read, and its exit revokes the PTY, so a second session on the same PTY
+    # raises.
     #
     # Raises `IO::Error` if a stream is `#slave` after `#close_slave`, and
     # `File::NotFoundError` or `File::AccessDeniedError` if *command* cannot

@@ -305,10 +305,11 @@ describe "Xpty::Pty#each_output" do
 
   it "propagates errors raised by the block" do
     pty = Xpty::UnixPty.new
-    pty.spawn("echo", ["x"]).wait
+    process = pty.spawn("echo", ["x"])
     expect_raises(IO::Error, "from block") do
       pty.each_output { raise IO::Error.new("from block") }
     end
+    process.wait
   ensure
     pty.try &.close
   end

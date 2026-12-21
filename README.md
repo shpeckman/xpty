@@ -20,8 +20,8 @@ require "xpty"
 
 Xpty.open(80, 24) do |pty|
   process = pty.spawn("sh", ["-c", "stty size"])
-  process.wait
   pty.gets # => "24 80"
+  process.wait
   pty.resize(120, 40)
   pty.size # => {120, 40}
 end
@@ -37,6 +37,11 @@ gets the PTY as controlling terminal when its stdin is the PTY.
 
 The child side stays open until the PTY is closed, so reads block after the
 child exits. Call `Pty#close_slave` after spawning to read to end of file.
+
+On macOS, read the child's output before `Process#wait`: a session leader
+cannot finish exiting until its terminal output has been read. macOS also
+revokes the PTY when that child exits, so spawning a second session on the
+same PTY raises; open a new PTY per session.
 
 ### Interactive sessions
 
