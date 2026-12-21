@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # Branches only: the tags ship pushes would rerun the same commit.
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
