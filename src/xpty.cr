@@ -7,8 +7,8 @@ require "./xpty/size_follower"
 # ```
 # Xpty.open(80, 24) do |pty|
 #   process = pty.spawn("sh", ["-c", "echo hello"])
-#   process.wait
 #   pty.gets # => "hello"
+#   process.wait
 # end
 # ```
 module Xpty
