@@ -209,6 +209,17 @@ describe Xpty::UnixPty do
     pty.try &.close
   end
 
+  it "refuses to spawn on the slave once a session closed it" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("echo", ["x"])
+    pty.close_slave
+    expect_raises(IO::Error, "Closed PTY slave") { pty.spawn("true") }
+    read_until(pty, "x")
+    process.wait
+  ensure
+    pty.try &.close
+  end
+
   it "spawns without the slave after it is closed" do
     pty = Xpty::UnixPty.new
     pty.close_slave

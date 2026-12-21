@@ -41,7 +41,10 @@ child exits. Call `Pty#close_slave` after spawning to read to end of file.
 On macOS, read the child's output before `Process#wait`: a session leader
 cannot finish exiting until its terminal output has been read. macOS also
 revokes the PTY when that child exits, so spawning a second session on the
-same PTY raises; open a new PTY per session.
+same PTY raises; open a new PTY per session. macOS discards unread output when
+the child side of a PTY closes, so `close_slave` keeps it open until `close`
+once a session exists; children spawned without the PTY as stdin can still
+lose their last output there.
 
 ### Interactive sessions
 
@@ -76,7 +79,7 @@ while any PTY follows a size; `Pty#unfollow_size` and `IO#close` release it.
 
 `spawn` extends Crystal's internal process spawning (`Crystal::System::Process`)
 to set up the session between `fork` and `exec`, so it is tied to Crystal
-`>= 1.20`.
+`>= 1.19`.
 
 ## License
 
