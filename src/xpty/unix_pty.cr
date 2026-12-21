@@ -163,7 +163,7 @@ module Xpty
     #
     # On macOS, such a child cannot finish exiting until its output has been
     # read, and its exit revokes the PTY, so a second session on the same PTY
-    # raises.
+    # raises `RuntimeError`.
     #
     # Raises `IO::Error` if a stream is `#slave` after `#close_slave`, and
     # `File::NotFoundError` or `File::AccessDeniedError` if *command* cannot
