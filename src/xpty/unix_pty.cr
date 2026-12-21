@@ -1,0 +1,160 @@
+{% skip_file unless flag?(:unix) %}
+
+require "./lib_xpty"
+require "./pty"
+require "./system/process"
+
+module Xpty
+  # A classic Unix pseudo-terminal: a master side read and written by this
+  # process and a slave side handed to child processes.
+  #
+  # ```
+  # pty = Xpty::UnixPty.new(80, 24)
+  # process = pty.spawn("sh", ["-c", "echo hello"])
+  # process.wait
+  # pty.gets # => "hello"
+  # pty.close
+  # ```
+  #
+  # The slave stays open in this process until `#close`, so reads block rather
+  # than report end of file once a child exits. Close `#slave` after spawning
+  # the last child to read to end of file instead.
+  class UnixPty < Pty
+    # `ptsname` returns a static buffer.
+    @@ptsname_lock = Mutex.new
+
+    # Returns the master side, read and written by this process.
+    getter master : IO::FileDescriptor
+
+    # Returns the slave side, connected to spawned processes.
+    getter slave : IO::FileDescriptor
+
+    # Returns the device path of the slave side, as seen by child processes
+    # (for example in `$SSH_TTY`).
+    getter slave_name : String
+
+    # Opens a new PTY of *width* columns by *height* rows.
+    #
+    # A negative *width* or *height* leaves the size at the system default.
+    # Raises `IO::Error` if no PTY can be allocated or sized.
+    def initialize(width : Int32 = -1, height : Int32 = -1)
+      @master, @slave, @slave_name = self.class.open_pair
+      @master.sync = true
+      begin
+        resize(width, height) if width >= 0 && height >= 0
+      rescue ex
+        close
+        raise ex
+      end
+    end
+
+    protected def self.open_pair : {IO::FileDescriptor, IO::FileDescriptor, String}
+      fd = LibXpty.posix_openpt(LibC::O_RDWR | Sys::O_NOCTTY)
+      raise IO::Error.from_errno("posix_openpt") if fd == -1
+
+      master = IO::FileDescriptor.new(fd)
+      begin
+        master.close_on_exec = true
+        raise IO::Error.from_errno("grantpt") unless LibXpty.grantpt(fd) == 0
+        raise IO::Error.from_errno("unlockpt") unless LibXpty.unlockpt(fd) == 0
+
+        name = @@ptsname_lock.synchronize do
+          ptr = LibXpty.ptsname(fd)
+          raise IO::Error.from_errno("ptsname") if ptr.null?
+          String.new(ptr)
+        end
+
+        slave_fd = LibC.open(name, LibC::O_RDWR | Sys::O_NOCTTY | LibC::O_CLOEXEC)
+        raise IO::Error.from_errno("open #{name}") if slave_fd == -1
+
+        {master, IO::FileDescriptor.new(slave_fd), name}
+      rescue ex
+        master.close
+        raise ex
+      end
+    end
+
+    def fd : Int32
+      @master.fd
+    end
+
+    def name : String
+      "/dev/ptmx"
+    end
+
+    def tty? : Bool
+      true
+    end
+
+    def read(slice : Bytes) : Int32
+      @master.read(slice)
+    rescue ex : IO::Error
+      # Linux reports a hung-up slave as EIO rather than end of file.
+      raise ex unless ex.os_error == Errno::EIO
+      0
+    end
+
+    def write(slice : Bytes) : Nil
+      @master.write(slice)
+    end
+
+    def flush : Nil
+      @master.flush
+    end
+
+    # Closes both sides of the PTY.
+    def close : Nil
+      @master.close
+    ensure
+      @slave.close
+    end
+
+    def closed? : Bool
+      @master.closed?
+    end
+
+    def resize(width : Int32, height : Int32) : Nil
+      set_winsize(width, height, 0, 0)
+    end
+
+    # Sets the terminal size to *width* columns by *height* rows, and the
+    # pixel size to *x* by *y*.
+    #
+    # Raises `IO::Error` if the size cannot be set.
+    def set_winsize(width : Int32, height : Int32, x : Int32, y : Int32) : Nil
+      ws = LibXpty::Winsize.new(ws_row: height.to_u16, ws_col: width.to_u16, ws_xpixel: x.to_u16, ws_ypixel: y.to_u16)
+      if LibXpty.ioctl(fd, Sys::TIOCSWINSZ, pointerof(ws)) == -1
+        raise IO::Error.from_errno("ioctl TIOCSWINSZ")
+      end
+    end
+
+    def size : {Int32, Int32}
+      ws = LibXpty::Winsize.new
+      if LibXpty.ioctl(fd, Sys::TIOCGWINSZ, pointerof(ws)) == -1
+        raise IO::Error.from_errno("ioctl TIOCGWINSZ")
+      end
+      {ws.ws_col.to_i32, ws.ws_row.to_i32}
+    end
+
+    # Starts *command* with its standard streams connected to the PTY and
+    # returns the running `Process`.
+    #
+    # *input*, *output* and *error* default to `#slave`. When *input* is
+    # `#slave`, the child becomes a session leader with the PTY as its
+    # controlling terminal, so job control and signals such as Ctrl+C reach
+    # it. The other arguments behave as in `Process.new`.
+    #
+    # Raises `File::NotFoundError` or `File::AccessDeniedError` if *command*
+    # cannot be executed.
+    def spawn(command : String, args : Enumerable(String)? = nil, *,
+              env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
+              chdir : Path | String? = nil,
+              input : IO::FileDescriptor = @slave, output : IO::FileDescriptor = @slave,
+              error : IO::FileDescriptor = @slave) : Process
+      prepared_args = Crystal::System::Process.prepare_args(command, args, shell)
+      ctty = input.same?(@slave) ? @slave.fd : nil
+      pid = Crystal::System::Process.xpty_spawn(prepared_args, env, clear_env, input, output, error, chdir.try &.to_s, ctty)
+      Process.new(Crystal::System::Process.new(pid))
+    end
+  end
+end
