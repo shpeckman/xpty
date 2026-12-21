@@ -11,7 +11,7 @@ require "./xpty/unix_pty"
 # end
 # ```
 module Xpty
-  VERSION = "0.1.0"
+  VERSION = {{ `shards version #{__DIR__}`.chomp.stringify }}
 
   # Raised when a feature is not available on the current platform.
   class UnsupportedError < Exception

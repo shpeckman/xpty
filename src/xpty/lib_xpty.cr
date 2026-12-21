@@ -27,16 +27,20 @@ module Xpty
   # Crystal supports, and the `_IOW`/`_IOR`/`_IO('t', …)` encodings shared by
   # Darwin and the BSDs.
   module Sys
-    {% if flag?(:linux) || flag?(:solaris) %}
+    {% if flag?(:linux) %}
       O_NOCTTY   = 0o400
       TIOCGWINSZ = LibC::ULong.new(0x5413)
       TIOCSWINSZ = LibC::ULong.new(0x5414)
       TIOCSCTTY  = LibC::ULong.new(0x540E)
+      # glibc and musl forward O_CLOEXEC to open(2), closing the fork race.
+      OPENPT_FLAGS = LibC::O_RDWR | O_NOCTTY | LibC::O_CLOEXEC
     {% elsif flag?(:darwin) || flag?(:bsd) %}
       O_NOCTTY   = {{ flag?(:darwin) ? 0x20000 : 0x8000 }}
       TIOCGWINSZ = LibC::ULong.new(0x40087468)
       TIOCSWINSZ = LibC::ULong.new(0x80087467)
       TIOCSCTTY  = LibC::ULong.new(0x20007461)
+      # Darwin rejects O_CLOEXEC here; the caller sets FD_CLOEXEC afterwards.
+      OPENPT_FLAGS = LibC::O_RDWR | O_NOCTTY
     {% else %}
       {% raise "xpty: unsupported Unix target" %}
     {% end %}

@@ -49,7 +49,7 @@ module Xpty
     end
 
     protected def self.open_pair : {IO::FileDescriptor, IO::FileDescriptor, String}
-      fd = LibXpty.posix_openpt(LibC::O_RDWR | Sys::O_NOCTTY)
+      fd = LibXpty.posix_openpt(Sys::OPENPT_FLAGS)
       raise IO::Error.from_errno("posix_openpt") if fd == -1
 
       master = IO::FileDescriptor.new(fd)
