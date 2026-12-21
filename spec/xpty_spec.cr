@@ -203,3 +203,113 @@ describe Xpty::UnixPty do
     pty.close
   end
 end
+
+# Polls *block* until it returns true, failing after *timeout*.
+private def eventually(timeout = 2.seconds, &block : -> Bool) : Nil
+  deadline = Time.instant + timeout
+  until block.call
+    fail "condition not met within #{timeout}" if Time.instant > deadline
+    sleep 10.milliseconds
+  end
+end
+
+describe "Xpty::Pty#each_output" do
+  it "yields output until end of file" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("sh", ["-c", "printf one; printf two"])
+    pty.close_slave
+    out = IO::Memory.new
+    chunks = 0
+    pty.each_output(4) do |chunk|
+      chunk.size.should be <= 4
+      chunks += 1
+      out.write(chunk)
+    end
+    process.wait
+    out.to_s.should eq("onetwo")
+    chunks.should be >= 2
+  ensure
+    pty.try &.close
+  end
+
+  it "returns when another fiber closes the PTY" do
+    pty = Xpty::UnixPty.new
+    done = Channel(Nil).new
+    spawn do
+      pty.each_output { }
+      done.send(nil)
+    end
+    Fiber.yield
+    pty.close
+    select
+    when done.receive
+    when timeout(2.seconds)
+      fail "each_output did not return after close"
+    end
+  end
+
+  it "propagates errors raised by the block" do
+    pty = Xpty::UnixPty.new
+    pty.spawn("echo", ["x"]).wait
+    expect_raises(IO::Error, "from block") do
+      pty.each_output { raise IO::Error.new("from block") }
+    end
+  ensure
+    pty.try &.close
+  end
+end
+
+describe "Xpty::Pty#follow_size" do
+  it "copies the source size now and on SIGWINCH" do
+    host = Xpty::UnixPty.new(100, 40)
+    pty = Xpty::UnixPty.new(80, 24)
+    pty.follow_size(host.slave)
+    pty.size.should eq({100, 40})
+
+    host.resize(120, 50)
+    Process.signal(Signal::WINCH, Process.pid)
+    eventually { pty.size == {120, 50} }
+  ensure
+    pty.try &.close
+    host.try &.close
+  end
+
+  it "fans one signal out to every following PTY" do
+    host = Xpty::UnixPty.new(90, 30)
+    a = Xpty::UnixPty.new
+    b = Xpty::UnixPty.new
+    a.follow_size(host.master)
+    b.follow_size(host.slave)
+    host.resize(70, 20)
+    Process.signal(Signal::WINCH, Process.pid)
+    eventually { a.size == {70, 20} && b.size == {70, 20} }
+  ensure
+    a.try &.close
+    b.try &.close
+    host.try &.close
+  end
+
+  it "stops after unfollow_size" do
+    host = Xpty::UnixPty.new(100, 40)
+    pty = Xpty::UnixPty.new(80, 24)
+    pty.follow_size(host.slave)
+    pty.unfollow_size
+    pty.unfollow_size
+    host.resize(120, 50)
+    Process.signal(Signal::WINCH, Process.pid)
+    sleep 50.milliseconds
+    pty.size.should eq({100, 40})
+  ensure
+    pty.try &.close
+    host.try &.close
+  end
+
+  it "raises when the source is not a terminal" do
+    pty = Xpty::UnixPty.new
+    File.open(File::NULL) do |null|
+      expect_raises(IO::Error) { pty.follow_size(null) }
+    end
+  ensure
+    pty.try &.close
+  end
+end

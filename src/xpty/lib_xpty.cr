@@ -44,5 +44,14 @@ module Xpty
     {% else %}
       {% raise "xpty: unsupported Unix target" %}
     {% end %}
+
+    # Returns the `{width, height}` of the terminal behind *fd*.
+    def self.winsize(fd : LibC::Int) : {Int32, Int32}
+      ws = LibXpty::Winsize.new
+      if LibXpty.ioctl(fd, TIOCGWINSZ, pointerof(ws)) == -1
+        raise IO::Error.from_errno("ioctl TIOCGWINSZ")
+      end
+      {ws.ws_col.to_i32, ws.ws_row.to_i32}
+    end
   end
 end

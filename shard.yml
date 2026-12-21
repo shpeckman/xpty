@@ -1,5 +1,5 @@
 name: xpty
-version: 0.1.0
+version: 0.2.0
 
 description: |
   Platform-independent pseudo-terminals (PTYs) for Crystal. Port of charmbracelet/x/xpty.
