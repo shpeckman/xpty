@@ -1,5 +1,7 @@
 # xpty
 
+[![CI](https://github.com/shpeckman/xpty/actions/workflows/ci.yml/badge.svg)](https://github.com/shpeckman/xpty/actions/workflows/ci.yml)
+
 Pseudo-terminals (PTYs) for Crystal. A port of
 [charmbracelet/x/xpty](https://github.com/charmbracelet/x/tree/main/xpty).
 
@@ -51,6 +53,10 @@ Xpty.open do |pty|
 end
 ```
 
+`Pty#signal_foreground` sends a signal to the job in the PTY's foreground, the
+way a terminal delivers Ctrl+C (`Signal::INT`) or Ctrl+Z (`Signal::TSTP`).
+`Process#signal` only reaches the shell, not the job it runs.
+
 `Pty#each_output` yields output chunks until end of file or until another
 fiber closes the PTY. `Pty#follow_size` takes over the `Signal::WINCH` handler
 while any PTY follows a size; `Pty#unfollow_size` and `IO#close` release it.
@@ -65,7 +71,7 @@ while any PTY follows a size; `Pty#unfollow_size` and `IO#close` release it.
 
 `spawn` extends Crystal's internal process spawning (`Crystal::System::Process`)
 to set up the session between `fork` and `exec`, so it is tied to Crystal
-`>= 1.23`.
+`>= 1.20`.
 
 ## License
 

@@ -26,6 +26,25 @@ module Xpty
     # Spawning with the default streams afterwards raises `IO::Error`.
     abstract def close_slave : Nil
 
+    # Returns the ID of the process group in the foreground of the PTY: the
+    # job a terminal would send Ctrl+C to.
+    #
+    # Raises `IO::Error` if no child has made the PTY its controlling
+    # terminal.
+    abstract def foreground_process_group : Int64
+
+    # Sends *signal* to every process in the `#foreground_process_group`,
+    # the way a terminal delivers Ctrl+C or Ctrl+Z.
+    #
+    # Unlike `Process#signal`, this also reaches the job a shell is running.
+    # Raises `IO::Error` if the PTY has no foreground process group, and
+    # `RuntimeError` if the signal cannot be sent.
+    #
+    # ```
+    # pty.signal_foreground(Signal::INT)
+    # ```
+    abstract def signal_foreground(signal : Signal) : Nil
+
     # Starts *command* with its standard streams connected to the PTY and
     # returns the running `Process`.
     #

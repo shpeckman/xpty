@@ -137,6 +137,21 @@ module Xpty
       @slave.close
     end
 
+    def foreground_process_group : Int64
+      pgrp = LibXpty.tcgetpgrp(fd)
+      raise IO::Error.from_errno("tcgetpgrp") if pgrp == -1
+      # Linux and the BSDs report 0 when no session controls the PTY; kill(-0)
+      # would signal our own group.
+      raise IO::Error.new("PTY has no foreground process group") if pgrp == 0
+      pgrp.to_i64
+    end
+
+    def signal_foreground(signal : Signal) : Nil
+      if LibC.kill(-foreground_process_group.to_i32, signal.value) == -1
+        raise RuntimeError.from_errno("kill")
+      end
+    end
+
     # Starts *command* with its standard streams connected to the PTY and
     # returns the running `Process`.
     #

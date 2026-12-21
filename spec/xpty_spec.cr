@@ -1,6 +1,15 @@
 require "spec"
 require "../src/xpty"
 
+lib LibSpecXpty
+  fun getsid(pid : LibC::PidT) : LibC::PidT
+end
+
+# Returns the session ID of *process*, which must still be running.
+private def session_of(process : Process) : Int64
+  LibSpecXpty.getsid(process.pid.to_i32).to_i64
+end
+
 # Reads from *pty* in a fiber until *marker* shows up or the PTY ends, and
 # fails after *timeout* (which also proves reads don't block the scheduler).
 private def read_until(pty : IO, marker : String, timeout = 5.seconds) : String
@@ -74,10 +83,11 @@ describe Xpty::UnixPty do
 
   it "makes the child a session leader" do
     pty = Xpty::UnixPty.new
-    process = pty.spawn("sh", ["-c", %(echo "SID=$(ps -o sid= -p $$ | tr -d ' ') PID=$$")])
-    out = read_until(pty, "\n")
+    process = pty.spawn("sleep", ["30"])
+    session_of(process).should eq(process.pid)
+    pty.foreground_process_group.should eq(process.pid)
+    process.terminate
     process.wait
-    out.should match(/SID=(\d+) PID=\1/)
   ensure
     pty.try &.close
   end
@@ -121,10 +131,11 @@ describe Xpty::UnixPty do
   it "skips session setup when input is not the slave" do
     pty = Xpty::UnixPty.new
     File.open(File::NULL) do |null|
-      process = pty.spawn("sh", ["-c", %(echo "SID=$(ps -o sid= -p $$ | tr -d ' ') PID=$$")], input: null)
-      out = read_until(pty, "\n")
+      process = pty.spawn("sleep", ["30"], input: null)
+      session_of(process).should_not eq(process.pid)
+      expect_raises(IO::Error) { pty.foreground_process_group }
+      process.terminate
       process.wait
-      out.should_not match(/SID=(\d+) PID=\1/)
     end
   ensure
     pty.try &.close
@@ -191,6 +202,38 @@ describe Xpty::UnixPty do
     pty.close_slave
     status = pty.spawn("true", input: Process::Redirect::Close, output: Process::Redirect::Close, error: Process::Redirect::Close).wait
     status.success?.should be_true
+  ensure
+    pty.try &.close
+  end
+
+  it "has no foreground process group before a child takes the PTY" do
+    pty = Xpty::UnixPty.new
+    expect_raises(IO::Error) { pty.foreground_process_group }
+    expect_raises(IO::Error) { pty.signal_foreground(Signal::INT) }
+  ensure
+    pty.try &.close
+  end
+
+  it "signals the foreground job, not just the shell" do
+    pty = Xpty::UnixPty.new
+    # Signalling only the outer shell would leave sleep running for 30
+    # seconds. The inner shell prints READY from the job itself, so the
+    # signal cannot arrive before the job starts.
+    process = pty.spawn("sh", ["-c", %(trap 'echo TRAPPED' INT; sh -c 'echo READY; exec sleep 30'; echo AFTER)])
+    read_until(pty, "READY")
+    pty.signal_foreground(Signal::INT)
+    read_until(pty, "AFTER").should contain("TRAPPED")
+    process.wait.success?.should be_true
+  ensure
+    pty.try &.close
+  end
+
+  it "interrupts the child like Ctrl+C" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("sh", ["-c", "echo READY; sleep 30; true"])
+    read_until(pty, "READY")
+    pty.signal_foreground(Signal::INT)
+    process.wait.exit_reason.interrupted?.should be_true
   ensure
     pty.try &.close
   end
