@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  spec:
+    name: spec (${{ matrix.os }}, Crystal ${{ matrix.crystal }})
+    runs-on: ${{ matrix.os }}
+    # Nightly warns early when Crystal changes the process internals `spawn`
+    # builds on, without failing the build.
+    continue-on-error: ${{ matrix.crystal == 'nightly' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        crystal: ["1.20.0", latest]
+        include:
+          - os: ubuntu-latest
+            crystal: nightly
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: ${{ matrix.crystal }}
+      - run: shards install
+      - run: crystal spec --order random
+      # The legacy multi-threaded runtime exists up to Crystal 1.22.
+      - if: matrix.crystal == '1.20.0'
+        run: crystal spec --order random -Dpreview_mt
+        env:
+          CRYSTAL_WORKERS: "4"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+      - run: crystal tool format --check
+      - run: crystal docs
