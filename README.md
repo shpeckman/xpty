@@ -43,8 +43,10 @@ Xpty.open do |pty|
   pty.follow_size(STDIN) # track the host terminal size via SIGWINCH
   process = pty.spawn(ENV.fetch("SHELL", "sh"))
   pty.close_slave
-  spawn { IO.copy(STDIN, pty) }
-  pty.each_output { |chunk| STDOUT.write(chunk) }
+  STDIN.raw do
+    spawn { IO.copy(STDIN, pty) }
+    pty.each_output { |chunk| STDOUT.write(chunk) }
+  end
   process.wait
 end
 ```
