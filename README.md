@@ -1,5 +1,7 @@
 # xpty
 
+[![CI](https://github.com/shpeckman/xpty/actions/workflows/ci.yml/badge.svg)](https://github.com/shpeckman/xpty/actions/workflows/ci.yml)
+
 Pseudo-terminals (PTYs) for Crystal. A port of
 [charmbracelet/x/xpty](https://github.com/charmbracelet/x/tree/main/xpty).
 
@@ -18,8 +20,8 @@ require "xpty"
 
 Xpty.open(80, 24) do |pty|
   process = pty.spawn("sh", ["-c", "stty size"])
-  process.wait
   pty.gets # => "24 80"
+  process.wait
   pty.resize(120, 40)
   pty.size # => {120, 40}
 end
@@ -36,6 +38,14 @@ gets the PTY as controlling terminal when its stdin is the PTY.
 The child side stays open until the PTY is closed, so reads block after the
 child exits. Call `Pty#close_slave` after spawning to read to end of file.
 
+On macOS, read the child's output before `Process#wait`: a session leader
+cannot finish exiting until its terminal output has been read. macOS also
+revokes the PTY when that child exits, so spawning a second session on the
+same PTY raises; open a new PTY per session. macOS discards unread output when
+the child side of a PTY closes, so `close_slave` keeps it open until `close`
+once a session exists; children spawned without the PTY as stdin can still
+lose their last output there.
+
 ### Interactive sessions
 
 ```crystal
@@ -51,6 +61,10 @@ Xpty.open do |pty|
 end
 ```
 
+`Pty#signal_foreground` sends a signal to the job in the PTY's foreground, the
+way a terminal delivers Ctrl+C (`Signal::INT`) or Ctrl+Z (`Signal::TSTP`).
+`Process#signal` only reaches the shell, not the job it runs.
+
 `Pty#each_output` yields output chunks until end of file or until another
 fiber closes the PTY. `Pty#follow_size` takes over the `Signal::WINCH` handler
 while any PTY follows a size; `Pty#unfollow_size` and `IO#close` release it.
@@ -65,7 +79,7 @@ while any PTY follows a size; `Pty#unfollow_size` and `IO#close` release it.
 
 `spawn` extends Crystal's internal process spawning (`Crystal::System::Process`)
 to set up the session between `fork` and `exec`, so it is tied to Crystal
-`>= 1.23`.
+`>= 1.19`.
 
 ## License
 

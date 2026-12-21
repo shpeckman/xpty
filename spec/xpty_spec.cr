@@ -1,6 +1,35 @@
 require "spec"
 require "../src/xpty"
 
+lib LibSpecXpty
+  fun getsid(pid : LibC::PidT) : LibC::PidT
+  fun alarm(seconds : LibC::UInt) : LibC::UInt
+end
+
+# Waits for *process* while a fiber drains *pty*: on macOS a session leader
+# cannot finish exiting until its output, down to a trailing newline, has been
+# read. The fiber ends when the PTY is closed.
+private def wait_draining(pty : Xpty::Pty, process : Process) : Process::Status
+  spawn { pty.each_output { } }
+  process.wait
+end
+
+# Kills the suite with SIGALRM when an example hangs, so CI fails instead of
+# running into its job timeout. XPTY_SPEC_TRACE=1 names each example on
+# STDERR first, because STDOUT is buffered when piped.
+Spec.around_each do |example|
+  STDERR.puts "> #{example.example.description}" if ENV["XPTY_SPEC_TRACE"]?
+  LibSpecXpty.alarm(30)
+  example.run
+ensure
+  LibSpecXpty.alarm(0)
+end
+
+# Returns the session ID of *process*, which must still be running.
+private def session_of(process : Process) : Int64
+  LibSpecXpty.getsid(process.pid.to_i32).to_i64
+end
+
 # Reads from *pty* in a fiber until *marker* shows up or the PTY ends, and
 # fails after *timeout* (which also proves reads don't block the scheduler).
 private def read_until(pty : IO, marker : String, timeout = 5.seconds) : String
@@ -67,17 +96,18 @@ describe Xpty::UnixPty do
     # Opening /dev/tty only works with a controlling terminal.
     process = pty.spawn("sh", ["-c", "exec 3</dev/tty && echo CTTY-OK || echo CTTY-FAIL"])
     read_until(pty, "CTTY-").should contain("CTTY-OK")
-    process.wait.success?.should be_true
+    wait_draining(pty, process).success?.should be_true
   ensure
     pty.try &.close
   end
 
   it "makes the child a session leader" do
     pty = Xpty::UnixPty.new
-    process = pty.spawn("sh", ["-c", %(echo "SID=$(ps -o sid= -p $$ | tr -d ' ') PID=$$")])
-    out = read_until(pty, "\n")
-    process.wait
-    out.should match(/SID=(\d+) PID=\1/)
+    process = pty.spawn("sleep", ["30"])
+    session_of(process).should eq(process.pid)
+    pty.foreground_process_group.should eq(process.pid)
+    process.terminate
+    wait_draining(pty, process)
   ensure
     pty.try &.close
   end
@@ -86,7 +116,7 @@ describe Xpty::UnixPty do
     pty = Xpty::UnixPty.new(91, 37)
     process = pty.spawn("stty", ["size"])
     read_until(pty, "91").should contain("37 91")
-    process.wait
+    wait_draining(pty, process)
   ensure
     pty.try &.close
   end
@@ -96,7 +126,7 @@ describe Xpty::UnixPty do
     process = pty.spawn("sh", ["-c", "read line && echo \"GOT:$line\""])
     pty.puts "ping"
     read_until(pty, "GOT:ping").should contain("GOT:ping")
-    process.wait
+    wait_draining(pty, process)
   ensure
     pty.try &.close
   end
@@ -113,7 +143,7 @@ describe Xpty::UnixPty do
     pty = Xpty::UnixPty.new
     process = pty.spawn("sh", ["-c", "echo \"$XPTY_VAR:$(pwd)\""], env: {"XPTY_VAR" => "v"}, chdir: "/")
     read_until(pty, "v:/").should contain("v:/")
-    process.wait
+    wait_draining(pty, process)
   ensure
     pty.try &.close
   end
@@ -121,10 +151,11 @@ describe Xpty::UnixPty do
   it "skips session setup when input is not the slave" do
     pty = Xpty::UnixPty.new
     File.open(File::NULL) do |null|
-      process = pty.spawn("sh", ["-c", %(echo "SID=$(ps -o sid= -p $$ | tr -d ' ') PID=$$")], input: null)
-      out = read_until(pty, "\n")
-      process.wait
-      out.should_not match(/SID=(\d+) PID=\1/)
+      process = pty.spawn("sleep", ["30"], input: null)
+      session_of(process).should_not eq(process.pid)
+      expect_raises(IO::Error) { pty.foreground_process_group }
+      process.terminate
+      wait_draining(pty, process)
     end
   ensure
     pty.try &.close
@@ -134,8 +165,8 @@ describe Xpty::UnixPty do
     pty = Xpty::UnixPty.new
     process = pty.spawn("echo", ["done"])
     pty.close_slave
-    process.wait
     read_until(pty, "\0never").should contain("done")
+    wait_draining(pty, process)
   ensure
     pty.try &.close
   end
@@ -154,7 +185,7 @@ describe Xpty::UnixPty do
     process = pty.spawn("sh", ["-c", "echo out; echo err >&2"], output: Process::Redirect::Pipe)
     process.output.gets_to_end.should eq("out\n")
     read_until(pty, "err").should contain("err")
-    process.wait.success?.should be_true
+    wait_draining(pty, process).success?.should be_true
   ensure
     pty.try &.close
   end
@@ -172,7 +203,7 @@ describe Xpty::UnixPty do
     pty = Xpty::UnixPty.new
     process = pty.spawn("sh", ["-c", "read line && echo \"GOT:$line\""], input: IO::Memory.new("fed\n"))
     read_until(pty, "GOT:fed").should contain("GOT:fed")
-    process.wait.success?.should be_true
+    wait_draining(pty, process).success?.should be_true
   ensure
     pty.try &.close
   end
@@ -186,11 +217,54 @@ describe Xpty::UnixPty do
     pty.try &.close
   end
 
+  it "refuses to spawn on the slave once a session closed it" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("echo", ["x"])
+    pty.close_slave
+    expect_raises(IO::Error, "Closed PTY slave") { pty.spawn("true") }
+    read_until(pty, "x")
+    wait_draining(pty, process)
+  ensure
+    pty.try &.close
+  end
+
   it "spawns without the slave after it is closed" do
     pty = Xpty::UnixPty.new
     pty.close_slave
     status = pty.spawn("true", input: Process::Redirect::Close, output: Process::Redirect::Close, error: Process::Redirect::Close).wait
     status.success?.should be_true
+  ensure
+    pty.try &.close
+  end
+
+  it "has no foreground process group before a child takes the PTY" do
+    pty = Xpty::UnixPty.new
+    expect_raises(IO::Error) { pty.foreground_process_group }
+    expect_raises(IO::Error) { pty.signal_foreground(Signal::INT) }
+  ensure
+    pty.try &.close
+  end
+
+  it "signals the foreground job, not just the shell" do
+    pty = Xpty::UnixPty.new
+    # Signalling only the shell would leave cat running. Shells defer
+    # signals that arrive between commands, so wait until cat itself echoes
+    # a line (after the terminal's own echo) before signalling.
+    process = pty.spawn("sh", ["-c", %(trap 'echo TRAPPED' INT; cat; echo AFTER)])
+    pty.puts "ping"
+    read_until(pty, "ping\r\nping")
+    pty.signal_foreground(Signal::INT)
+    read_until(pty, "AFTER").should contain("TRAPPED")
+    wait_draining(pty, process).success?.should be_true
+  ensure
+    pty.try &.close
+  end
+
+  it "interrupts the child like Ctrl+C" do
+    pty = Xpty::UnixPty.new
+    process = pty.spawn("cat")
+    pty.signal_foreground(Signal::INT)
+    wait_draining(pty, process).exit_reason.interrupted?.should be_true
   ensure
     pty.try &.close
   end
@@ -250,10 +324,11 @@ describe "Xpty::Pty#each_output" do
 
   it "propagates errors raised by the block" do
     pty = Xpty::UnixPty.new
-    pty.spawn("echo", ["x"]).wait
+    process = pty.spawn("echo", ["x"])
     expect_raises(IO::Error, "from block") do
       pty.each_output { raise IO::Error.new("from block") }
     end
+    wait_draining(pty, process)
   ensure
     pty.try &.close
   end

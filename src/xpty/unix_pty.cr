@@ -11,8 +11,8 @@ module Xpty
   # ```
   # pty = Xpty::UnixPty.new(80, 24)
   # process = pty.spawn("sh", ["-c", "echo hello"])
-  # process.wait
   # pty.gets # => "hello"
+  # process.wait
   # pty.close
   # ```
   #
@@ -32,6 +32,12 @@ module Xpty
     # Returns the device path of the slave side, as seen by child processes
     # (for example in `$SSH_TTY`).
     getter slave_name : String
+
+    # Set once a child took the PTY as its controlling terminal.
+    @session_started = false
+
+    # Set by `#close_slave` when the close is deferred to `#close` (macOS).
+    @slave_released = false
 
     # Opens a new PTY of *width* columns by *height* rows.
     #
@@ -133,8 +139,38 @@ module Xpty
       Sys.winsize(fd)
     end
 
+    # Closes this process's handle to the child side of the PTY, so reads
+    # return end of file once every spawned child has exited.
+    #
+    # Spawning with the default streams afterwards raises `IO::Error`. On
+    # macOS, once a child has the PTY as controlling terminal, `#slave` stays
+    # open until `#close`: macOS discards unread output when the child side
+    # closes, and that child's exit already ends the output.
     def close_slave : Nil
+      {% if flag?(:darwin) %}
+        # The session leader's exit revokes the slave, so reads still report
+        # end of file, without the output loss of a last close.
+        if @session_started
+          @slave_released = true
+          return
+        end
+      {% end %}
       @slave.close
+    end
+
+    def foreground_process_group : Int64
+      pgrp = LibXpty.tcgetpgrp(fd)
+      raise IO::Error.from_errno("tcgetpgrp") if pgrp == -1
+      # Linux and the BSDs report 0 when no session controls the PTY; kill(-0)
+      # would signal our own group.
+      raise IO::Error.new("PTY has no foreground process group") if pgrp == 0
+      pgrp.to_i64
+    end
+
+    def signal_foreground(signal : Signal) : Nil
+      if LibC.kill(-foreground_process_group.to_i32, signal.value) == -1
+        raise RuntimeError.from_errno("kill")
+      end
     end
 
     # Starts *command* with its standard streams connected to the PTY and
@@ -146,6 +182,10 @@ module Xpty
     # the PTY as its controlling terminal, so job control and signals such as
     # Ctrl+C reach it. The other arguments behave as in `Process.new`.
     #
+    # On macOS, such a child cannot finish exiting until its output has been
+    # read, and its exit revokes the PTY, so a second session on the same PTY
+    # raises `RuntimeError`.
+    #
     # Raises `IO::Error` if a stream is `#slave` after `#close_slave`, and
     # `File::NotFoundError` or `File::AccessDeniedError` if *command* cannot
     # be executed.
@@ -154,10 +194,12 @@ module Xpty
               chdir : Path | String? = nil,
               input : Process::Stdio = @slave, output : Process::Stdio = @slave,
               error : Process::Stdio = @slave) : Process
-      if @slave.closed? && {input, output, error}.any? { |io| io.is_a?(IO) && io.same?(@slave) }
+      if (@slave.closed? || @slave_released) && {input, output, error}.any? { |io| io.is_a?(IO) && io.same?(@slave) }
         raise IO::Error.new("Closed PTY slave")
       end
-      Process.new(command, args, env, clear_env, shell, input, output, error, chdir, xpty_ctty: @slave)
+      process = Process.new(command, args, env, clear_env, shell, input, output, error, chdir, xpty_ctty: @slave)
+      @session_started = true if input.is_a?(IO) && input.same?(@slave)
+      process
     end
   end
 end

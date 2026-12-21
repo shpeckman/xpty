@@ -16,6 +16,7 @@ lib LibXpty
   fun unlockpt(fd : LibC::Int) : LibC::Int
   fun ptsname(fd : LibC::Int) : LibC::Char*
   fun setsid : LibC::PidT
+  fun tcgetpgrp(fd : LibC::Int) : LibC::PidT
   fun ioctl(fd : LibC::Int, request : LibC::ULong, ...) : LibC::Int
 end
 
