@@ -41,4 +41,47 @@ module Xpty
       pty.close
     end
   end
+
+  # Runs *command* in a new PTY of *width* columns by *height* rows, copies
+  # everything it writes to *output* and returns its exit status.
+  #
+  # *command*, *args*, *env*, *clear_env*, *shell* and *chdir* behave as in
+  # `Process.new`. The child gets no input, so a command that waits for input
+  # never returns. Output keeps terminal line endings (`"\r\n"`). Returns once
+  # every process that holds the terminal has exited. Raises
+  # `File::NotFoundError` or `File::AccessDeniedError` if *command* cannot be
+  # executed, and `UnsupportedError` on Windows.
+  #
+  # ```
+  # Xpty.run("ls", ["--color=auto"], output: STDOUT)
+  # ```
+  def self.run(command : String, args : Enumerable(String)? = nil, *, output : IO,
+               width : Int32 = 80, height : Int32 = 24,
+               env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
+               chdir : Path | String? = nil) : Process::Status
+    open(width, height) do |pty|
+      process = pty.spawn(command, args, env: env, clear_env: clear_env, shell: shell, chdir: chdir)
+      # Reading to end of file before waiting is the order macOS requires: a
+      # session leader cannot exit while its output is unread.
+      pty.close_slave
+      pty.each_output { |chunk| output.write(chunk) }
+      process.wait
+    end
+  end
+
+  # Runs *command* like `.run` and returns its output and exit status.
+  #
+  # ```
+  # output, status = Xpty.capture("sh", ["-c", "test -t 1 && echo tty"])
+  # output # => "tty\r\n"
+  # ```
+  def self.capture(command : String, args : Enumerable(String)? = nil, *,
+                   width : Int32 = 80, height : Int32 = 24,
+                   env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
+                   chdir : Path | String? = nil) : {String, Process::Status}
+    output = IO::Memory.new
+    status = run(command, args, output: output, width: width, height: height,
+      env: env, clear_env: clear_env, shell: shell, chdir: chdir)
+    {output.to_s, status}
+  end
 end

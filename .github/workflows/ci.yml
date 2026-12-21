@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # Branches only: the tags ship pushes would rerun the same commit.
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -19,7 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS minutes cost more: run it on main and on manual runs only
+        # (`gh workflow run ci.yml --ref BRANCH` covers a branch).
+        os: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
         crystal: ["1.19.0", latest]
         include:
           - os: ubuntu-latest

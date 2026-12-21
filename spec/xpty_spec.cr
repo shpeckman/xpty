@@ -71,6 +71,49 @@ describe Xpty do
   end
 end
 
+describe "Xpty.capture" do
+  it "returns the output and exit status" do
+    output, status = Xpty.capture("sh", ["-c", "echo hello; exit 3"])
+    output.should eq("hello\r\n")
+    status.exit_code.should eq(3)
+  end
+
+  it "runs the command on a terminal of the given size" do
+    output, status = Xpty.capture("sh", ["-c", "test -t 0 && test -t 1 && stty size"], width: 100, height: 30)
+    output.should eq("30 100\r\n")
+    status.success?.should be_true
+  end
+
+  it "defaults to 80 by 24" do
+    Xpty.capture("stty", ["size"])[0].should eq("24 80\r\n")
+  end
+
+  it "passes env and chdir" do
+    output, _ = Xpty.capture("sh", ["-c", "echo $XPTY_VAR; pwd"], env: {"XPTY_VAR" => "set"}, chdir: "/")
+    output.should eq("set\r\n/\r\n")
+  end
+
+  it "keeps all output of a command that exits right after writing" do
+    output, status = Xpty.capture("seq", ["1", "20000"])
+    status.success?.should be_true
+    lines = output.split("\r\n", remove_empty: true)
+    lines.size.should eq(20000)
+    lines.last.should eq("20000")
+  end
+
+  it "raises when the command does not exist" do
+    expect_raises(File::NotFoundError) { Xpty.capture("xpty-no-such-command") }
+  end
+end
+
+describe "Xpty.run" do
+  it "streams output to an IO and returns the exit status" do
+    io = IO::Memory.new
+    Xpty.run("printf", ["a\nb\n"], output: io).success?.should be_true
+    io.to_s.should eq("a\r\nb\r\n")
+  end
+end
+
 describe Xpty::UnixPty do
   it "resizes" do
     pty = Xpty::UnixPty.new(80, 24)

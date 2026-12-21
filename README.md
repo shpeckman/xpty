@@ -15,9 +15,22 @@ dependencies:
 
 ## Usage
 
+To run a command on a terminal and collect what it prints:
+
 ```crystal
 require "xpty"
 
+output, status = Xpty.capture("ls", ["--color=auto"])
+Xpty.run("make", output: STDOUT) # streams instead, returns the status
+```
+
+Both read all output before waiting, which macOS requires (see below), and
+return once the command and anything still holding its terminal have exited.
+The command gets no input.
+
+For full control, open a PTY and spawn into it:
+
+```crystal
 Xpty.open(80, 24) do |pty|
   process = pty.spawn("sh", ["-c", "stty size"])
   pty.gets # => "24 80"
