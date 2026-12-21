@@ -31,8 +31,10 @@ jobs:
           crystal: ${{ matrix.crystal }}
       - run: shards install
       - run: crystal spec --order random --verbose
-      # The legacy multi-threaded runtime exists up to Crystal 1.22.
-      - if: matrix.crystal == '1.19.0'
+      # The legacy multi-threaded runtime exists up to Crystal 1.22. On macOS
+      # it hangs when a fiber closes an fd another thread waits on, even for
+      # a plain IO.pipe, so it only runs on Linux.
+      - if: matrix.crystal == '1.19.0' && runner.os == 'Linux'
         run: crystal spec --order random --verbose -Dpreview_mt
         env:
           CRYSTAL_WORKERS: "4"
