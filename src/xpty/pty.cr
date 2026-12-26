@@ -21,9 +21,12 @@ module Xpty
     abstract def size : {Int32, Int32}
 
     # Closes this process's handle to the child side of the PTY, so reads
-    # return end of file once every spawned child has exited.
+    # return end of file once no child has the terminal open.
     #
-    # Spawning with the default streams afterwards raises `IO::Error`.
+    # A child that closes its standard streams can cause that before it exits.
+    # To keep what it writes to the terminal later, call this after
+    # `Process#wait`, while another fiber reads. Spawning with the default
+    # streams afterwards raises `IO::Error`.
     abstract def close_slave : Nil
 
     # Returns the ID of the process group in the foreground of the PTY: the
