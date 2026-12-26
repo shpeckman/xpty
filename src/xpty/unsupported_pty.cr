@@ -22,6 +22,10 @@ module Xpty
       unsupported.as(Int32)
     end
 
+    def read_timeout=(value : Time::Span?)
+      unsupported.as(Time::Span?)
+    end
+
     def write(slice : Bytes) : Nil
       unsupported.as(Nil)
     end

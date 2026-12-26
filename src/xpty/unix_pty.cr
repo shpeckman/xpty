@@ -100,6 +100,11 @@ module Xpty
       0
     end
 
+    # :nodoc:
+    def read_timeout=(value : Time::Span?)
+      @master.read_timeout = value
+    end
+
     def write(slice : Bytes) : Nil
       @master.write(slice)
     end

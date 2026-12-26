@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.0] - 2026-12-26
+
+### Added
+
+- add timeout to Xpty.run and Xpty.capture
+
+### Fixed
+
+- keep all Xpty.run output, stop the command when writing fails
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
@@ -31,4 +41,3 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - port xpty unix pseudo-terminals to crystal
-

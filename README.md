@@ -22,12 +22,18 @@ require "xpty"
 
 output, status = Xpty.capture("ls", ["--color=auto"])
 Xpty.run("make", output: STDOUT) # streams instead, returns the status
+Xpty.capture("git", ["log"], timeout: 10.seconds) # raises IO::TimeoutError if a pager starts
 ```
 
 Both return once the command has exited and no process has its terminal open.
-If writing to `output:` raises, `run` sends `Signal::TERM` to the command, but
-not to its children, and re-raises without waiting for the command to exit. The
-command gets no input.
+
+**The command gets no input.** One that reads input or starts a pager, as
+`git log` does, never returns unless you pass `timeout:`. Turn pagers off where
+you can, for example with `env: {"PAGER" => "cat"}`.
+
+When the time runs out, both raise `IO::TimeoutError`. Then, and if writing to
+`output:` raises, the command is sent `Signal::TERM`, but its children are not,
+and the error is raised without waiting for the command to exit.
 
 For full control, open a PTY and spawn into it:
 
