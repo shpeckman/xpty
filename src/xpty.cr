@@ -1,5 +1,6 @@
 require "./xpty/pty"
 require "./xpty/unix_pty"
+require "./xpty/unsupported_pty"
 require "./xpty/size_follower"
 
 # Platform-independent pseudo-terminals (PTYs).
@@ -33,9 +34,7 @@ module Xpty
 
   # Opens a PTY like `.open`, yields it, closes it when the block returns and
   # returns the block's value.
-  def self.open(width : Int32 = -1, height : Int32 = -1, & : Pty -> _)
-    # A free variable for the block's type would not compile on Windows, where
-    # `Pty` has no implementation to infer it from.
+  def self.open(width : Int32 = -1, height : Int32 = -1, & : Pty -> T) : T forall T
     pty = open(width, height)
     begin
       yield pty
