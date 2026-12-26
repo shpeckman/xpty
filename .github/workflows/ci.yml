@@ -50,3 +50,4 @@ jobs:
       - uses: crystal-lang/install-crystal@v1
       - run: crystal tool format --check
       - run: crystal docs
+      - run: crystal build --no-codegen --cross-compile --target x86_64-windows-msvc spec/windows_check.cr

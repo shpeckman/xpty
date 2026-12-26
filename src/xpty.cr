@@ -33,7 +33,9 @@ module Xpty
 
   # Opens a PTY like `.open`, yields it, closes it when the block returns and
   # returns the block's value.
-  def self.open(width : Int32 = -1, height : Int32 = -1, & : Pty -> T) : T forall T
+  def self.open(width : Int32 = -1, height : Int32 = -1, & : Pty -> _)
+    # A free variable for the block's type would not compile on Windows, where
+    # `Pty` has no implementation to infer it from.
     pty = open(width, height)
     begin
       yield pty
