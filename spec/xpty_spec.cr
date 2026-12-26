@@ -55,6 +55,28 @@ private def read_until(pty : IO, marker : String, timeout = 5.seconds) : String
   end
 end
 
+# An output that fails like a full disk: takes the child's process ID from the
+# first line written to it, calls the block with the ID, then raises.
+private class FullDisk < IO
+  getter pid = 0_i64
+
+  def initialize(&@on_pid : Int64 ->)
+    @line = IO::Memory.new
+  end
+
+  def read(slice : Bytes) : Int32
+    raise IO::Error.new("write only")
+  end
+
+  def write(slice : Bytes) : Nil
+    @line.write(slice)
+    return unless @line.to_s.ends_with?('\n')
+    @pid = @line.to_s.to_i64
+    @on_pid.call(@pid)
+    raise IO::Error.new("disk full")
+  end
+end
+
 describe Xpty do
   describe ".open" do
     it "returns a UnixPty with the requested size" do
@@ -101,6 +123,14 @@ describe "Xpty.capture" do
     lines.last.should eq("20000")
   end
 
+  it "keeps what a command writes to the terminal after closing its standard streams" do
+    output, status = Xpty.capture("sh", ["-c", "exec </dev/null >/dev/null 2>&1; sleep 0.2; seq 1 20000 >/dev/tty"])
+    status.success?.should be_true
+    lines = output.split("\r\n", remove_empty: true)
+    lines.size.should eq(20000)
+    lines.last.should eq("20000")
+  end
+
   it "raises when the command does not exist" do
     expect_raises(File::NotFoundError) { Xpty.capture("xpty-no-such-command") }
   end
@@ -111,6 +141,22 @@ describe "Xpty.run" do
     io = IO::Memory.new
     Xpty.run("printf", ["a\nb\n"], output: io).success?.should be_true
     io.to_s.should eq("a\r\nb\r\n")
+  end
+
+  it "terminates the command when the output fails" do
+    output = FullDisk.new { }
+    expect_raises(IO::Error, "disk full") do
+      # Closing the PTY hangs up the child, which this one ignores.
+      Xpty.run("sh", ["-c", "trap '' HUP; echo $$; exec sleep 30"], output: output)
+    end
+    eventually { !Process.exists?(output.pid) }
+  end
+
+  it "raises the output's error when the command has already exited" do
+    output = FullDisk.new { |pid| eventually { !Process.exists?(pid) } }
+    expect_raises(IO::Error, "disk full") do
+      Xpty.run("sh", ["-c", "echo $$"], output: output)
+    end
   end
 end
 

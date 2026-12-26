@@ -24,9 +24,9 @@ output, status = Xpty.capture("ls", ["--color=auto"])
 Xpty.run("make", output: STDOUT) # streams instead, returns the status
 ```
 
-Both read all output before waiting, which macOS requires (see below), and
-return once the command and anything still holding its terminal have exited.
-The command gets no input.
+Both return once the command and anything still holding its terminal have
+exited. If writing to `output:` raises, `run` terminates the command and
+re-raises. The command gets no input.
 
 For full control, open a PTY and spawn into it:
 
@@ -49,10 +49,14 @@ and Ctrl+C work. It returns a regular `Process`; use `Process#wait`.
 gets the PTY as controlling terminal when its stdin is the PTY.
 
 The child side stays open until the PTY is closed, so reads block after the
-child exits. Call `Pty#close_slave` after spawning to read to end of file.
+child exits. Call `Pty#close_slave` after spawning to read to end of file,
+which comes once no child has the terminal open. A child that closes its
+standard streams can cause that before it exits. To keep what it writes to
+`/dev/tty` later, call `close_slave` after `Process#wait`, while another fiber
+reads.
 
-On macOS, read the child's output before `Process#wait`: a session leader
-cannot finish exiting until its terminal output has been read. macOS also
+On macOS, read the child's output before or during `Process#wait`: a session
+leader cannot finish exiting until its terminal output has been read. macOS also
 revokes the PTY when that child exits, so spawning a second session on the
 same PTY raises; open a new PTY per session. macOS discards unread output when
 the child side of a PTY closes, so `close_slave` keeps it open until `close`

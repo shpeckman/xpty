@@ -140,12 +140,16 @@ module Xpty
     end
 
     # Closes this process's handle to the child side of the PTY, so reads
-    # return end of file once every spawned child has exited.
+    # return end of file once no child has the terminal open.
     #
-    # Spawning with the default streams afterwards raises `IO::Error`. On
-    # macOS, once a child has the PTY as controlling terminal, `#slave` stays
-    # open until `#close`: macOS discards unread output when the child side
-    # closes, and that child's exit already ends the output.
+    # A child that closes its standard streams can cause that before it exits.
+    # To keep what it writes to the terminal later, call this after
+    # `Process#wait`, while another fiber reads. Spawning with the default
+    # streams afterwards raises `IO::Error`.
+    #
+    # On macOS, once a child has the PTY as controlling terminal, `#slave`
+    # stays open until `#close`: macOS discards unread output when the child
+    # side closes, and that child's exit already ends the output.
     def close_slave : Nil
       {% if flag?(:darwin) %}
         # The session leader's exit revokes the slave, so reads still report

@@ -50,9 +50,11 @@ module Xpty
   # *command*, *args*, *env*, *clear_env*, *shell* and *chdir* behave as in
   # `Process.new`. The child gets no input, so a command that waits for input
   # never returns. Output keeps terminal line endings (`"\r\n"`). Returns once
-  # every process that holds the terminal has exited. Raises
-  # `File::NotFoundError` or `File::AccessDeniedError` if *command* cannot be
-  # executed, and `UnsupportedError` on Windows.
+  # the command and every process that holds the terminal have exited. If
+  # writing to *output* raises, terminates the command and re-raises.
+  #
+  # Raises `File::NotFoundError` or `File::AccessDeniedError` if *command*
+  # cannot be executed, and `UnsupportedError` on Windows.
   #
   # ```
   # Xpty.run("ls", ["--color=auto"], output: STDOUT)
@@ -63,12 +65,34 @@ module Xpty
                chdir : Path | String? = nil) : Process::Status
     open(width, height) do |pty|
       process = pty.spawn(command, args, env: env, clear_env: clear_env, shell: shell, chdir: chdir)
-      # Reading to end of file before waiting is the order macOS requires: a
-      # session leader cannot exit while its output is unread.
-      pty.close_slave
-      pty.each_output { |chunk| output.write(chunk) }
-      process.wait
+      status = Channel(Process::Status).new(1)
+      # The child side stays open until the command has exited. Otherwise Linux
+      # reports end of file as soon as the command closes its standard streams,
+      # although it can still write to /dev/tty. Reading goes on during the
+      # wait, because a macOS session leader cannot exit while its output is
+      # unread.
+      spawn do
+        status.send process.wait
+      ensure
+        status.close
+        pty.close_slave
+      end
+      begin
+        pty.each_output { |chunk| output.write(chunk) }
+      rescue ex
+        terminate(process)
+        raise ex
+      end
+      status.receive
     end
+  end
+
+  # Terminates *process* unless it has already exited, which must not replace
+  # the error the caller is about to raise.
+  private def self.terminate(process : Process) : Nil
+    process.terminate unless process.terminated?
+  rescue RuntimeError
+    # It exited in between, or runs as another user.
   end
 
   # Runs *command* like `.run` and returns its output and exit status.
