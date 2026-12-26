@@ -24,9 +24,10 @@ output, status = Xpty.capture("ls", ["--color=auto"])
 Xpty.run("make", output: STDOUT) # streams instead, returns the status
 ```
 
-Both return once the command and anything still holding its terminal have
-exited. If writing to `output:` raises, `run` terminates the command and
-re-raises. The command gets no input.
+Both return once the command has exited and no process has its terminal open.
+If writing to `output:` raises, `run` sends `Signal::TERM` to the command, but
+not to its children, and re-raises without waiting for the command to exit. The
+command gets no input.
 
 For full control, open a PTY and spawn into it:
 

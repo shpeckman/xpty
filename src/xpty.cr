@@ -50,8 +50,10 @@ module Xpty
   # *command*, *args*, *env*, *clear_env*, *shell* and *chdir* behave as in
   # `Process.new`. The child gets no input, so a command that waits for input
   # never returns. Output keeps terminal line endings (`"\r\n"`). Returns once
-  # the command and every process that holds the terminal have exited. If
-  # writing to *output* raises, terminates the command and re-raises.
+  # the command has exited and no process has the terminal open.
+  #
+  # If writing to *output* raises, sends `Signal::TERM` to the command, but not
+  # to its children, and re-raises without waiting for the command to exit.
   #
   # Raises `File::NotFoundError` or `File::AccessDeniedError` if *command*
   # cannot be executed, and `UnsupportedError` on Windows.
