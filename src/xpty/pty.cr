@@ -29,6 +29,12 @@ module Xpty
     # streams afterwards raises `IO::Error`.
     abstract def close_slave : Nil
 
+    # :nodoc:
+    #
+    # Limits how long each `#read` waits for output before it raises
+    # `IO::TimeoutError`.
+    abstract def read_timeout=(value : Time::Span?)
+
     # Returns the ID of the process group in the foreground of the PTY: the
     # job a terminal would send Ctrl+C to.
     #

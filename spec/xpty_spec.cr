@@ -77,6 +77,21 @@ private class FullDisk < IO
   end
 end
 
+# An output slower than a command that never stops writing, so that every read
+# finds output waiting. Fails after 100 writes, at least a second.
+private class SlowOutput < IO
+  @writes = 0
+
+  def read(slice : Bytes) : Int32
+    raise IO::Error.new("write only")
+  end
+
+  def write(slice : Bytes) : Nil
+    raise IO::Error.new("still writing") if (@writes += 1) > 100
+    sleep 10.milliseconds
+  end
+end
+
 describe Xpty do
   describe ".open" do
     it "returns a UnixPty with the requested size" do
@@ -134,6 +149,16 @@ describe "Xpty.capture" do
   it "raises when the command does not exist" do
     expect_raises(File::NotFoundError) { Xpty.capture("xpty-no-such-command") }
   end
+
+  it "raises when a command that waits for input runs out of time" do
+    expect_raises(IO::TimeoutError) { Xpty.capture("cat", timeout: 200.milliseconds) }
+  end
+
+  it "returns the output of a command that exits in time" do
+    output, status = Xpty.capture("sh", ["-c", "echo a; sleep 0.1; echo b"], timeout: 20.seconds)
+    output.should eq("a\r\nb\r\n")
+    status.success?.should be_true
+  end
 end
 
 describe "Xpty.run" do
@@ -156,6 +181,21 @@ describe "Xpty.run" do
     output = FullDisk.new { |pid| eventually { !Process.exists?(pid) } }
     expect_raises(IO::Error, "disk full") do
       Xpty.run("sh", ["-c", "echo $$"], output: output)
+    end
+  end
+
+  it "terminates the command when the time runs out" do
+    output = IO::Memory.new
+    expect_raises(IO::TimeoutError) do
+      Xpty.run("sh", ["-c", "trap '' HUP; echo $$; exec sleep 30"], output: output, timeout: 1.second)
+    end
+    pid = output.to_s.to_i64
+    eventually { !Process.exists?(pid) }
+  end
+
+  it "stops a command that never stops writing when the time runs out" do
+    expect_raises(IO::TimeoutError) do
+      Xpty.run("yes", output: SlowOutput.new, timeout: 200.milliseconds)
     end
   end
 end

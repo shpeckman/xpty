@@ -16,6 +16,7 @@ report_unsupported { Xpty.open(80, 24).close }
 report_unsupported { Xpty.open(80, 24) { |pty| pty.spawn("cmd").wait } }
 report_unsupported { Xpty.run("cmd", output: STDOUT) }
 report_unsupported { Xpty.capture("cmd") }
+report_unsupported { Xpty.capture("cmd", timeout: 1.second) }
 
 # `map` compiles only if the type of its block is known, so these also check
 # the types that the block form of `Xpty.open` and the methods of `Pty` have.

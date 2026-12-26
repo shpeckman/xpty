@@ -47,23 +47,30 @@ module Xpty
   # everything it writes to *output* and returns its exit status.
   #
   # *command*, *args*, *env*, *clear_env*, *shell* and *chdir* behave as in
-  # `Process.new`. The child gets no input, so a command that waits for input
-  # never returns. Output keeps terminal line endings (`"\r\n"`). Returns once
+  # `Process.new`. Output keeps terminal line endings (`"\r\n"`). Returns once
   # the command has exited and no process has the terminal open.
   #
-  # If writing to *output* raises, sends `Signal::TERM` to the command, but not
-  # to its children, and re-raises without waiting for the command to exit.
+  # The child gets no input, so a command that waits for input or starts a
+  # pager only ends with a *timeout*. If that much time passes before `.run`
+  # can return, raises `IO::TimeoutError`. A write to *output* that blocks is
+  # not interrupted.
+  #
+  # On a timeout, or if writing to *output* raises, sends `Signal::TERM` to the
+  # command, but not to its children, and raises without waiting for the
+  # command to exit.
   #
   # Raises `File::NotFoundError` or `File::AccessDeniedError` if *command*
   # cannot be executed, and `UnsupportedError` on Windows.
   #
   # ```
   # Xpty.run("ls", ["--color=auto"], output: STDOUT)
+  # Xpty.run("make", output: STDOUT, timeout: 5.minutes)
   # ```
   def self.run(command : String, args : Enumerable(String)? = nil, *, output : IO,
                width : Int32 = 80, height : Int32 = 24,
                env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
-               chdir : Path | String? = nil) : Process::Status
+               chdir : Path | String? = nil, timeout : Time::Span? = nil) : Process::Status
+    deadline = Time.instant + timeout if timeout
     open(width, height) do |pty|
       process = pty.spawn(command, args, env: env, clear_env: clear_env, shell: shell, chdir: chdir)
       status = Channel(Process::Status).new(1)
@@ -79,13 +86,26 @@ module Xpty
         pty.close_slave
       end
       begin
-        pty.each_output { |chunk| output.write(chunk) }
+        limit_read(pty, deadline)
+        pty.each_output do |chunk|
+          output.write(chunk)
+          limit_read(pty, deadline)
+        end
       rescue ex
         terminate(process)
         raise ex
       end
       status.receive
     end
+  end
+
+  # Makes the next read of *pty* time out at *deadline*. Raises if that has
+  # passed, because a read that finds output waiting never times out.
+  private def self.limit_read(pty : Pty, deadline : Time::Instant?) : Nil
+    return unless deadline
+    remaining = deadline - Time.instant
+    raise IO::TimeoutError.new("Read timed out") unless remaining.positive?
+    pty.read_timeout = remaining
   end
 
   # Terminates *process* unless it has already exited, which must not replace
@@ -98,6 +118,9 @@ module Xpty
 
   # Runs *command* like `.run` and returns its output and exit status.
   #
+  # The output is lost if *timeout* runs out. To keep it, pass an `IO::Memory`
+  # to `.run`.
+  #
   # ```
   # output, status = Xpty.capture("sh", ["-c", "test -t 1 && echo tty"])
   # output # => "tty\r\n"
@@ -105,10 +128,10 @@ module Xpty
   def self.capture(command : String, args : Enumerable(String)? = nil, *,
                    width : Int32 = 80, height : Int32 = 24,
                    env : Process::Env = nil, clear_env : Bool = false, shell : Bool = false,
-                   chdir : Path | String? = nil) : {String, Process::Status}
+                   chdir : Path | String? = nil, timeout : Time::Span? = nil) : {String, Process::Status}
     output = IO::Memory.new
     status = run(command, args, output: output, width: width, height: height,
-      env: env, clear_env: clear_env, shell: shell, chdir: chdir)
+      env: env, clear_env: clear_env, shell: shell, chdir: chdir, timeout: timeout)
     {output.to_s, status}
   end
 end
